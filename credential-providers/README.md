@@ -17,6 +17,7 @@ This module is the contract and the SDK for credential providers. A credential p
 | `sdk/servingcert` | The serving certificate: from files, or from a Secret that the leader keeps valid and every pod reloads. |
 | `examples/fake` | A fake provider backed by an in-memory cloud. Use it as a starting point. |
 | `conformance` | Ginkgo specs that check a provider against what cluster-gateway relies on. |
+| `spire` | A provider for clusters that trust the hub's SPIRE. A module of its own, so its dependencies stay out of this one. See [its README](spire/README.md). |
 
 The packages under `sdk/` do not import `sdk` or each other. `sdk` imports all of them, and `conformance` imports `sdk/auth`, `sdk/cache`, `sdk/leader`, `sdk/registration` and `sdk/servingcert` for its fake cluster and its checks. Nothing in the module depends on a cloud SDK. A test at the module root checks both rules.
 

@@ -1,0 +1,181 @@
+# The SPIRE credential provider on the hub, beside cluster-gateway in vela-system. Set --hub to the
+# hub's own name, and className to the one your SPIRE controller manager watches.
+apiVersion: spire.spiffe.io/v1alpha1
+kind: ClusterSPIFFEID
+metadata:
+  name: credential-provider-spire
+spec:
+  className: spire-mgmt-spire
+  spiffeIDTemplate: "spiffe://{{ .TrustDomain }}/kubevela/cluster-gateway"
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: vela-system
+  podSelector:
+    matchLabels:
+      app: credential-provider-spire
+  # The provider's container only, not one added to its pod.
+  workloadSelectorTemplates:
+    - k8s:ns:vela-system
+    - k8s:sa:credential-provider-spire
+    - k8s:container-name:provider
+  # Within the clusters' 900s limit, and long enough for the caches on the way to renew it.
+  jwtTtl: 15m
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: credential-provider-spire
+  namespace: vela-system
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: credential-provider-spire
+  namespace: vela-system
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: credential-provider-spire
+  template:
+    metadata:
+      labels:
+        app: credential-provider-spire
+    spec:
+      serviceAccountName: credential-provider-spire
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: provider
+          image: oamdev/cluster-gateway-spire-provider:latest
+          args:
+            - --hub=hub1
+            - --allowed-caller=system:serviceaccount:vela-system:cluster-gateway
+            # A new pod is ready at the first check after SPIRE issues its identity.
+            - --health-check-interval=10s
+          env:
+            - name: DEPLOYMENT_NAME
+              value: credential-provider-spire
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          ports:
+            - name: grpc
+              containerPort: 8443
+            - name: health
+              containerPort: 8081
+          readinessProbe:
+            grpc:
+              port: 8081
+          livenessProbe:
+            tcpSocket:
+              port: 8081
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: spiffe-workload-api
+              mountPath: /spiffe-workload-api
+              readOnly: true
+      volumes:
+        - name: spiffe-workload-api
+          csi:
+            driver: csi.spiffe.io
+            readOnly: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: credential-provider-spire
+  namespace: vela-system
+spec:
+  selector:
+    app: credential-provider-spire
+  ports:
+    - name: grpc
+      port: 8443
+      targetPort: grpc
+---
+# Given in advance, empty: the leader fills it.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: credential-provider-spire-serving-cert
+  namespace: vela-system
+type: Opaque
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: credential-provider-spire
+  namespace: vela-system
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["cluster-credential-provider-spire"]
+    verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["credential-provider-spire-serving-cert"]
+    verbs: ["get", "list", "watch", "update"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["credential-provider-spire"]
+    verbs: ["get"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["credential-provider-spire"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: credential-provider-spire
+  namespace: vela-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: credential-provider-spire
+subjects:
+  - kind: ServiceAccount
+    name: credential-provider-spire
+    namespace: vela-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: credential-provider-spire
+rules:
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: credential-provider-spire
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: credential-provider-spire
+subjects:
+  - kind: ServiceAccount
+    name: credential-provider-spire
+    namespace: vela-system
