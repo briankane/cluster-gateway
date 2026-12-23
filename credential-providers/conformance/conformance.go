@@ -195,6 +195,25 @@ func Describe(f Factory) bool {
 				Expect(h.Cloud.Calls()).To(Equal(2))
 			})
 
+			ginkgo.It("MintsForARefusedCredential", func() {
+				first := mustGet()
+				refused := v1alpha1.CredentialSHA256(first.GetToken(), first.GetClientCertificate().GetCertPem())
+				getUnless := func() *v1alpha1.Credential {
+					ginkgo.GinkgoHelper()
+					ctx, cancel := context.WithTimeout(withToken(goodToken), 5*time.Second)
+					defer cancel()
+					c, err := v1alpha1.NewCredentialProviderClient(conn).GetCredential(ctx, &v1alpha1.CredentialRequest{
+						Cluster: h.Cluster, ConfigJson: h.ValidConfig, Endpoint: h.Endpoint, RequestId: "conformance", RefusedSha256: refused,
+					})
+					Expect(err).NotTo(HaveOccurred())
+					return c
+				}
+				getUnless()
+				Expect(h.Cloud.Calls()).To(Equal(2), "the refused credential is not served from the cache")
+				getUnless()
+				Expect(h.Cloud.Calls()).To(Equal(2), "the credential that replaced it is")
+			})
+
 			ginkgo.It("SharesConcurrentMints", func() {
 				errs := make(chan error, 20)
 				var wg sync.WaitGroup

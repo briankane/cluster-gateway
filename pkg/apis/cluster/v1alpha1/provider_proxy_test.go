@@ -114,6 +114,7 @@ type spoke struct {
 	mu          sync.Mutex
 	authHeaders [][]string
 	connections int
+	refuses     string // the bearer token answered with 401
 	certificate atomic.Pointer[tls.Certificate]
 }
 
@@ -123,7 +124,12 @@ func startSpoke(serving tls.Certificate) *spoke {
 	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.authHeaders = append(s.authHeaders, r.Header.Values("Authorization"))
+		refuses := s.refuses
 		s.mu.Unlock()
+		if refuses != "" && r.Header.Get("Authorization") == "Bearer "+refuses {
+			http.Error(w, "spoke says 401", http.StatusUnauthorized)
+			return
+		}
 		if r.Header.Get("Upgrade") == "" {
 			_, _ = io.WriteString(w, "spoke "+r.URL.Path)
 			return
@@ -166,6 +172,14 @@ func (s *spoke) seen() ([][]string, int) {
 	defer s.mu.Unlock()
 	return append([][]string(nil), s.authHeaders...), s.connections
 }
+
+// closeRecorder is a response body that records its Close.
+type closeRecorder struct {
+	io.Reader
+	closed bool
+}
+
+func (c *closeRecorder) Close() error { c.closed = true; return nil }
 
 // specCodecs encode the API status the responder writes, as the API server's codecs would.
 var specCodecs = func() serializer.CodecFactory {
@@ -217,6 +231,7 @@ var _ = Describe("Proxying to a Provider cluster", func() {
 		dialed   []string
 		dialMu   sync.Mutex
 		gateway  *httptest.Server
+		subpath  string // the path below the proxy subresource
 		path     = apiPrefix + providerCluster + apiSuffix + "/api/v1/namespaces"
 	)
 
@@ -278,6 +293,7 @@ var _ = Describe("Proxying to a Provider cluster", func() {
 		target = startSpoke(serving)
 		resolver.set(func() { resolver.access = ProviderAccess{Endpoint: providerSpoke, CA: spokeCA, Token: providerToken} })
 
+		subpath = "/api/v1/namespaces"
 		// The guarded dialer refuses loopback, where the stand-in spoke listens: this dialer records the
 		// address the gateway asked for and connects to the spoke instead.
 		dialed = nil
@@ -294,7 +310,7 @@ var _ = Describe("Proxying to a Provider cluster", func() {
 		gateway = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := request.WithUser(r.Context(), &user.DefaultInfo{Name: "alice"})
 			ctx = request.WithRequestInfo(ctx, &request.RequestInfo{Verb: "get"})
-			h, err := (&ClusterGatewayProxy{Parent: storage}).Connect(ctx, providerCluster, &ClusterGatewayProxyOptions{Path: "/api/v1/namespaces"}, specResponder{w, r})
+			h, err := (&ClusterGatewayProxy{Parent: storage}).Connect(ctx, providerCluster, &ClusterGatewayProxyOptions{Path: subpath}, specResponder{w, r})
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
@@ -440,6 +456,67 @@ var _ = Describe("Proxying to a Provider cluster", func() {
 			Expect(a.code).To(Equal(http.StatusServiceUnavailable))
 			Expect(a.reason()).To(Equal("ProviderUnavailable"))
 			Expect(a.retryAfter).To(Equal("1"))
+		})
+	})
+
+	Context("when the spoke answers 401", func() {
+		asked := ProviderRequest{Cluster: providerCluster, Provider: providerName, Config: []byte(providerConfig)}
+		replace := func() error {
+			resolver.access.Token = "provider-next-token"
+			return providerStatusError(503, "ProviderUnavailable", 1)
+		}
+		BeforeEach(func() {
+			target.refuses = providerToken
+			resolver.set(func() { resolver.refuse = replace })
+		})
+
+		It("has the request retried when the credential was replaced, and the next one is served", func() {
+			a := call()
+			Expect(a.code).To(Equal(http.StatusServiceUnavailable))
+			Expect(a.reason()).To(Equal("ProviderUnavailable"))
+			Expect(a.retryAfter).To(Equal("1"))
+			byAlice := asked
+			byAlice.TriggeredBy = "alice"
+			Expect(resolver.refused()).To(Equal([]refusal{{req: byAlice, token: providerToken}}))
+
+			code, _ := get()
+			Expect(code).To(Equal(http.StatusOK))
+			Expect(resolver.refused()).To(HaveLen(1))
+		})
+
+		It("passes the 401 on when the resolver has nothing better", func() {
+			resolver.set(func() { resolver.refuse = nil })
+			code, body := get()
+			Expect(code).To(Equal(http.StatusUnauthorized))
+			Expect(body).To(Equal("spoke says 401\n"))
+			Expect(resolver.refused()).To(HaveLen(1))
+		})
+
+		DescribeTable("passes the 401 on without asking the resolver", func(below string, send func() answer) {
+			subpath = below
+			Expect(send().code).To(Equal(http.StatusUnauthorized))
+			Expect(resolver.refused()).To(BeEmpty())
+		},
+			Entry("of a service", "/api/v1/namespaces/a/services/b/proxy/login", func() answer { return call() }),
+			Entry("of a pod", "/api/v1/namespaces/a/pods/b/proxy", func() answer { return call() }),
+			Entry("to an upgrade request", "/api/v1/namespaces", func() answer { return upgrade() }),
+		)
+
+		It("names a client certificate by the certificate", func() {
+			req := httptest.NewRequest(http.MethodGet, "https://spoke.example.test/api", nil)
+			gw := &ClusterGateway{ObjectMeta: metav1.ObjectMeta{Name: providerCluster}}
+			gw.Spec.Access.Credential = &ClusterAccessCredential{Type: CredentialTypeProvider, X509: &X509{Certificate: []byte("cert")}}
+			body := &closeRecorder{Reader: strings.NewReader("no")}
+			rt := replacingRefused(RoundTripperFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusUnauthorized, Body: body}, nil
+			}), gw)
+
+			resp, err := rt.RoundTrip(req)
+
+			Expect(resp).To(BeNil())
+			Expect(err).To(HaveOccurred())
+			Expect(resolver.refused()).To(Equal([]refusal{{req: asked, cert: []byte("cert")}}))
+			Expect(body.closed).To(BeTrue(), "the refused response is closed")
 		})
 	})
 

@@ -84,6 +84,43 @@ var _ = Describe("Credentials", func() {
 		Expect(calls.Load()).To(BeEquivalentTo(2))
 	})
 
+	Context("when the cluster refused the cached value", func() {
+		refuse := func(v string) (string, bool, error) {
+			return creds.GetUnless(context.Background(), key, func(c string) bool { return c == v }, mint)
+		}
+		BeforeEach(func() {
+			_, _, err := get()
+			Expect(err).NotTo(HaveOccurred())
+			value = "token-2"
+		})
+
+		It("mints before half of the life is gone, and caches the new value for everyone", func() {
+			v, fromCache, err := refuse("token-1")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(v).To(Equal("token-2"))
+			Expect(fromCache).To(BeFalse())
+
+			for _, again := range []func() (string, bool, error){get, func() (string, bool, error) { return refuse("token-1") }} {
+				v, fromCache, err = again()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(v).To(Equal("token-2"))
+				Expect(fromCache).To(BeTrue())
+			}
+			Expect(calls.Load()).To(BeEquivalentTo(2))
+		})
+
+		It("keeps the cached value while the cloud is unavailable", func() {
+			fail = errUnavailable
+			v, fromCache, err := refuse("token-1")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(v).To(Equal("token-1"))
+			Expect(fromCache).To(BeTrue())
+			v, _, err = get()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(v).To(Equal("token-1"))
+		})
+	})
+
 	It("mints for a changed config", func() {
 		_, _, err := get()
 		Expect(err).NotTo(HaveOccurred())

@@ -56,12 +56,19 @@ func (c *Credentials[V]) fresh(e credential[V]) bool {
 // for all concurrent callers. mint returns the value and its expiry (zero = no expiry).
 func (c *Credentials[V]) Get(ctx context.Context, key Key,
 	mint func(context.Context) (V, time.Time, error)) (v V, fromCache bool, err error) {
-	if e, ok := c.lookup(key); ok && c.fresh(e) {
+	return c.GetUnless(ctx, key, func(V) bool { return false }, mint)
+}
+
+// GetUnless is Get, except that it also mints when refused reports the cached value as refused by the cluster.
+// That value stays cached until a mint replaces it, and is still served while the cloud is unavailable.
+func (c *Credentials[V]) GetUnless(ctx context.Context, key Key, refused func(V) bool,
+	mint func(context.Context) (V, time.Time, error)) (v V, fromCache bool, err error) {
+	if e, ok := c.lookup(key); ok && c.fresh(e) && !refused(e.v) {
 		return e.v, true, nil
 	}
 	r, err := shared(ctx, &c.group, key, func(mctx context.Context) (minted[V], error) {
 		// A flight that finished just before this one started may have stored a fresh entry.
-		if e, ok := c.lookup(key); ok && c.fresh(e) {
+		if e, ok := c.lookup(key); ok && c.fresh(e) && !refused(e.v) {
 			return minted[V]{v: e.v, fromCache: true}, nil
 		}
 		gen := c.generation()

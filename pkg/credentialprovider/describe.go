@@ -142,7 +142,7 @@ func (r *Resolver) redescribe(ctx context.Context, reg *registration, req Reques
 	moved := e == nil && a.endpoint != old.access.Endpoint
 	var c credential
 	if moved {
-		c, e = r.credential(ctx, reg, req, config, a.endpoint)
+		c, e = r.credential(ctx, reg, req, config, a.endpoint, nil)
 	}
 	now := r.now()
 	if e != nil {

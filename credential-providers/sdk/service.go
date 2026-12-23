@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -74,7 +75,10 @@ func (s *service) GetCredential(ctx context.Context, r *v1alpha1.CredentialReque
 		}
 		return nil, err
 	}
-	cred, fromCache, err := s.creds.Get(ctx, key, func(mctx context.Context) (cred Credential, _ time.Time, err error) {
+	refused := func(c Credential) bool {
+		return len(r.GetRefusedSha256()) > 0 && bytes.Equal(r.GetRefusedSha256(), v1alpha1.CredentialSHA256(c.Token, c.ClientCertPEM))
+	}
+	cred, fromCache, err := s.creds.GetUnless(ctx, key, refused, func(mctx context.Context) (cred Credential, _ time.Time, err error) {
 		defer s.recoverPanic(c, &err)
 		cred, err = s.provider.GetCredential(mctx, req)
 		if err == nil {

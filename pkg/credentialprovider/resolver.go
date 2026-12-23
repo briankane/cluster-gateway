@@ -218,7 +218,7 @@ func (r *Resolver) load(ctx context.Context, reg *registration, req Request, con
 	}
 	var c credential
 	if e == nil {
-		c, e = r.credential(ctx, reg, req, config, en.access.Endpoint)
+		c, e = r.credential(ctx, reg, req, config, en.access.Endpoint, nil)
 	}
 	if e != nil {
 		// The message is left out: it carries text the provider chose.
@@ -258,10 +258,11 @@ func (r *Resolver) load(ctx context.Context, reg *registration, req Request, con
 	return cur.access, nil
 }
 
-// credential gets a credential for endpoint. A credential that is already expired is ProviderUnavailable.
-func (r *Resolver) credential(ctx context.Context, reg *registration, req Request, config []byte, endpoint string) (credential, *Error) {
+// credential gets a credential for endpoint, and not the one refused is the hash of, if any. A credential that is
+// already expired is ProviderUnavailable.
+func (r *Resolver) credential(ctx context.Context, reg *registration, req Request, config []byte, endpoint string, refused []byte) (credential, *Error) {
 	id := newRequestID()
-	cred, e := r.getCredential(ctx, reg, req, config, endpoint, id)
+	cred, e := r.getCredential(ctx, reg, req, config, endpoint, id, refused)
 	if e != nil {
 		return credential{}, e
 	}
@@ -354,14 +355,14 @@ func (r *Resolver) ask(ctx context.Context, reg *registration, req Request, conf
 	return answer{endpoint: c.Endpoint}, ca, nil
 }
 
-func (r *Resolver) getCredential(ctx context.Context, reg *registration, req Request, config []byte, endpoint, requestID string) (*v1alpha1.Credential, *Error) {
+func (r *Resolver) getCredential(ctx context.Context, reg *registration, req Request, config []byte, endpoint, requestID string, refused []byte) (*v1alpha1.Credential, *Error) {
 	cc, cctx, cancel, e := r.connect(ctx, reg, req.Provider)
 	if e != nil {
 		return nil, e
 	}
 	defer cancel()
 	cred, err := v1alpha1.NewCredentialProviderClient(cc).GetCredential(cctx, &v1alpha1.CredentialRequest{
-		Cluster: req.Cluster, ConfigJson: config, Endpoint: endpoint, RequestId: requestID, TriggeredBy: req.TriggeredBy,
+		Cluster: req.Cluster, ConfigJson: config, Endpoint: endpoint, RequestId: requestID, TriggeredBy: req.TriggeredBy, RefusedSha256: refused,
 	})
 	if err != nil {
 		return nil, r.callError(req.Provider, "GetCredential", requestID, cc, err)
