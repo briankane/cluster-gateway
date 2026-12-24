@@ -454,6 +454,7 @@ authenticate to the provider.
 | Provider unreachable, timed out, rejected the gateway's token, the token request failed, the credential is already expired, the registrations cannot be listed, or the credential resolver is not initialized yet | 503, `Retry-After: 5` | `ProviderUnavailable` |
 | The spoke's certificate failed verification and the CA bundle has changed since the request used it | 503, `Retry-After: 1` | `ProviderUnavailable` |
 | The spoke's certificate failed verification and a fresh describe returned the same CA and endpoint, or a describe in the last minute succeeded | 503 | `CAMismatch` |
+| The spoke answered 401 and the credential was replaced | 503, `Retry-After: 1` | `ProviderUnavailable` |
 | Provider denied access | 403 | `AccessDenied` |
 | Config fails the schema, provider rejected it, endpoint refused, no endpoint or CA, more than 16 CAs, the `provider` key is missing or not a DNS-1123 label, or the endpoint type is `ClusterProxy` | 503 | `ConfigInvalid` |
 
@@ -530,6 +531,23 @@ because its body may not be replayable. It answers:
     rotation.
   - The describe failed: `ProviderUnavailable` with `Retry-After: 5`. The same
     answer is given for the rest of that minute.
+
+**A refused credential.** When the spoke answers 401 to a proxied request, the
+credential it was sent no longer works there, for example because the cluster
+was made again under the same name. The spoke did nothing with the request, so
+it can be sent again. The gateway answers:
+
+- `ProviderUnavailable` with `Retry-After: 1` when the credential held now
+  differs from the one the request used, or when the provider gives another
+  one. The gateway asks the provider for one at most once a minute per cluster,
+  and names the refused credential by its SHA-256, so that the provider does not
+  answer from its cache.
+- The provider's refusal, when it denies access or finds the config invalid.
+- The spoke's own 401 otherwise.
+
+A 401 to an upgrade request, such as `kubectl exec`, and a 401 through the
+`proxy` subresource of a pod, service or node, where it may come from the
+workload, are passed on and change nothing.
 
 **Settings.** Three settings control the schedules. A flag sets the default for
 the hub. An annotation on the cluster Secret overrides it for one cluster. The

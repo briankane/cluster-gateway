@@ -169,6 +169,7 @@ func (c *ClusterGatewayProxy) Connect(ctx context.Context, id string, options ru
 		parentName:     id,
 		path:           proxyOpts.Path,
 		impersonate:    proxyOpts.Impersonate,
+		toWorkload:     proxyReqInfo.Subresource == "proxy",
 		clusterGateway: clusterGateway,
 		responder:      r,
 		finishFunc: func(code int) {
@@ -203,6 +204,7 @@ type proxyHandler struct {
 	parentName     string
 	path           string
 	impersonate    bool
+	toWorkload     bool // the path is a pod's, service's or node's proxy subresource, so a workload may answer it
 	clusterGateway *ClusterGateway
 	responder      registryrest.Responder
 	finishFunc     func(code int)
@@ -359,6 +361,10 @@ func (p *proxyHandler) ServeHTTP(_writer http.ResponseWriter, request *http.Requ
 			newReq := utilnet.CloneRequest(req)
 			return upgrader.RoundTrip(newReq)
 		}))
+	if provider && !p.toWorkload {
+		// Upgrade requests do not pass here.
+		rt = replacingRefused(rt, cluster)
+	}
 	proxy.Transport = rt
 	proxy.FlushInterval = defaultFlushInterval
 	proxy.Responder = ErrorResponderFunc(func(w http.ResponseWriter, req *http.Request, err error) {

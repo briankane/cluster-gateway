@@ -75,6 +75,14 @@ type fakeResolver struct {
 	requests    []ProviderRequest
 	endpoints   []ProviderRequest
 	rejections  []rejection
+	refuse      func() error // runs under mu; nil answers nil
+	refusals    []refusal
+}
+
+type refusal struct {
+	req   ProviderRequest
+	token string
+	cert  []byte
 }
 
 type rejection struct {
@@ -105,6 +113,22 @@ func (f *fakeResolver) CertificateRejected(_ context.Context, req ProviderReques
 	defer f.mu.Unlock()
 	f.rejections = append(f.rejections, rejection{req, usedCA})
 	return f.reject(usedCA)
+}
+
+func (f *fakeResolver) CredentialRefused(_ context.Context, req ProviderRequest, token string, cert []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refusals = append(f.refusals, refusal{req, token, cert})
+	if f.refuse == nil {
+		return nil
+	}
+	return f.refuse()
+}
+
+func (f *fakeResolver) refused() []refusal {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]refusal(nil), f.refusals...)
 }
 
 func (f *fakeResolver) rejected() []rejection {

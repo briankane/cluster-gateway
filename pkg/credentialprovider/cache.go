@@ -38,6 +38,7 @@ type entry struct {
 	desc       description
 	forcedAt   time.Time // the last describe after a rejected certificate
 	forcedErr  *Error    // the error of that describe, answered until the next one
+	refusedAt  time.Time // the last fetch after a refused credential
 }
 
 // credential is what GetCredential returned. A zero expiry means the provider gave none.

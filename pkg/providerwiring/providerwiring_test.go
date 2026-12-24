@@ -349,6 +349,19 @@ var _ = Describe("install", func() {
 		Expect(got.(*v1alpha1.ClusterGateway).Status.Cloud).To(Equal(&v1alpha1.ClusterGatewayCloudStatus{Phase: "Ready"}))
 	})
 
+	It("adapts the answer to a refused credential, nil included", func() {
+		Expect(connect()).To(Succeed())
+		req := v1alpha1.ProviderRequest{Cluster: clusterName, Provider: providerName, Config: []byte(`{"clusterName":"spoke-b"}`)}
+
+		Expect(adapter.CredentialRefused(caller, req, providerToken, nil)).To(BeNil(), "the provider gave the same token")
+
+		err := adapter.CredentialRefused(caller, req, "an-older-token", nil)
+		var s *apierrors.StatusError
+		Expect(errors.As(err, &s)).To(BeTrue(), "%v", err)
+		Expect(s.Status().Code).To(BeEquivalentTo(503))
+		Expect(s.Status().Details.RetryAfterSeconds).To(BeEquivalentTo(1))
+	})
+
 	It("gives the resolver the flags as its hub defaults", func() {
 		prev := []time.Duration{config.TokenRefreshInterval, config.DescribeInterval, config.CARetention}
 		DeferCleanup(func() {
