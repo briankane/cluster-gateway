@@ -9,9 +9,9 @@ import (
 	"k8s.io/utils/clock"
 )
 
+// Classifier tells an outage, which keeps the cached value, from an answer, which ends it.
 type Classifier struct {
 	IsUnavailable func(error) bool
-	IsDenied      func(error) bool
 }
 
 type credential[V any] struct {
@@ -56,12 +56,19 @@ func (c *Credentials[V]) fresh(e credential[V]) bool {
 // for all concurrent callers. mint returns the value and its expiry (zero = no expiry).
 func (c *Credentials[V]) Get(ctx context.Context, key Key,
 	mint func(context.Context) (V, time.Time, error)) (v V, fromCache bool, err error) {
-	if e, ok := c.lookup(key); ok && c.fresh(e) {
+	return c.GetUnless(ctx, key, func(V) bool { return false }, mint)
+}
+
+// GetUnless is Get, except that it also mints when refused reports the cached value as refused by the cluster.
+// That value stays cached until a mint replaces it, and is still served while the cloud is unavailable.
+func (c *Credentials[V]) GetUnless(ctx context.Context, key Key, refused func(V) bool,
+	mint func(context.Context) (V, time.Time, error)) (v V, fromCache bool, err error) {
+	if e, ok := c.lookup(key); ok && c.fresh(e) && !refused(e.v) {
 		return e.v, true, nil
 	}
 	r, err := shared(ctx, &c.group, key, func(mctx context.Context) (minted[V], error) {
 		// A flight that finished just before this one started may have stored a fresh entry.
-		if e, ok := c.lookup(key); ok && c.fresh(e) {
+		if e, ok := c.lookup(key); ok && c.fresh(e) && !refused(e.v) {
 			return minted[V]{v: e.v, fromCache: true}, nil
 		}
 		gen := c.generation()
@@ -87,16 +94,16 @@ func (c *Credentials[V]) Get(ctx context.Context, key Key,
 }
 
 // failed serves the cached value while StaleGrace of its life is left if the cloud is
-// unavailable, and forgets the entry if the cloud refused.
+// unavailable, and forgets the entry on any other error.
 func (c *Credentials[V]) failed(key Key, err error) (minted[V], error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.classes.IsDenied(err) {
+	if !c.classes.IsUnavailable(err) {
 		delete(c.entries, key)
 		return minted[V]{}, err
 	}
 	e, ok := c.entries[key]
-	if ok && c.classes.IsUnavailable(err) && e.expiry.Sub(c.clk.Now()) >= StaleGrace {
+	if ok && e.expiry.Sub(c.clk.Now()) >= StaleGrace {
 		return minted[V]{v: e.v, fromCache: true}, nil
 	}
 	return minted[V]{}, err

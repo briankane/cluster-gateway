@@ -17,7 +17,6 @@ var (
 	errDenied      = errors.New("access denied")
 	classifier     = Classifier{
 		IsUnavailable: func(err error) bool { return errors.Is(err, errUnavailable) },
-		IsDenied:      func(err error) bool { return errors.Is(err, errDenied) },
 	}
 	start = time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 )
@@ -82,6 +81,43 @@ var _ = Describe("Credentials", func() {
 		Expect(v).To(Equal("token-2"))
 		Expect(fromCache).To(BeFalse())
 		Expect(calls.Load()).To(BeEquivalentTo(2))
+	})
+
+	Context("when the cluster refused the cached value", func() {
+		refuse := func(v string) (string, bool, error) {
+			return creds.GetUnless(context.Background(), key, func(c string) bool { return c == v }, mint)
+		}
+		BeforeEach(func() {
+			_, _, err := get()
+			Expect(err).NotTo(HaveOccurred())
+			value = "token-2"
+		})
+
+		It("mints before half of the life is gone, and caches the new value for everyone", func() {
+			v, fromCache, err := refuse("token-1")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(v).To(Equal("token-2"))
+			Expect(fromCache).To(BeFalse())
+
+			for _, again := range []func() (string, bool, error){get, func() (string, bool, error) { return refuse("token-1") }} {
+				v, fromCache, err = again()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(v).To(Equal("token-2"))
+				Expect(fromCache).To(BeTrue())
+			}
+			Expect(calls.Load()).To(BeEquivalentTo(2))
+		})
+
+		It("keeps the cached value while the cloud is unavailable", func() {
+			fail = errUnavailable
+			v, fromCache, err := refuse("token-1")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(v).To(Equal("token-1"))
+			Expect(fromCache).To(BeTrue())
+			v, _, err = get()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(v).To(Equal("token-1"))
+		})
 	})
 
 	It("mints for a changed config", func() {
@@ -154,7 +190,7 @@ var _ = Describe("Credentials", func() {
 		Expect(err).To(MatchError(errUnavailable))
 	})
 
-	It("drops the entry when the mint is denied", func() {
+	It("drops the entry when the mint fails and the cloud is available", func() {
 		_, _, err := get()
 		Expect(err).NotTo(HaveOccurred())
 		clk.SetTime(start.Add(8 * time.Minute))

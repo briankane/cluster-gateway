@@ -79,12 +79,15 @@ func (Phase) EnumDescriptor() ([]byte, []int) {
 }
 
 type CredentialRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Cluster       string                 `protobuf:"bytes,1,opt,name=cluster,proto3" json:"cluster,omitempty"`                            // SpokeCluster name
-	ConfigJson    []byte                 `protobuf:"bytes,2,opt,name=config_json,json=configJson,proto3" json:"config_json,omitempty"`    // provider-config, canonical JSON
-	Endpoint      string                 `protobuf:"bytes,3,opt,name=endpoint,proto3" json:"endpoint,omitempty"`                          // the endpoint cluster-gateway will use
-	RequestId     string                 `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`       // logged by both sides
-	TriggeredBy   string                 `protobuf:"bytes,5,opt,name=triggered_by,json=triggeredBy,proto3" json:"triggered_by,omitempty"` // audit only, never used to authorize
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Cluster     string                 `protobuf:"bytes,1,opt,name=cluster,proto3" json:"cluster,omitempty"`                            // SpokeCluster name
+	ConfigJson  []byte                 `protobuf:"bytes,2,opt,name=config_json,json=configJson,proto3" json:"config_json,omitempty"`    // provider-config, canonical JSON
+	Endpoint    string                 `protobuf:"bytes,3,opt,name=endpoint,proto3" json:"endpoint,omitempty"`                          // the endpoint cluster-gateway will use
+	RequestId   string                 `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`       // logged by both sides
+	TriggeredBy string                 `protobuf:"bytes,5,opt,name=triggered_by,json=triggeredBy,proto3" json:"triggered_by,omitempty"` // audit only, never used to authorize
+	// Set after the cluster answered 401: the SHA-256 of the token, or of cert_pem, it refused.
+	// The provider does not answer from a cache with that credential.
+	RefusedSha256 []byte `protobuf:"bytes,6,opt,name=refused_sha256,json=refusedSha256,proto3" json:"refused_sha256,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -152,6 +155,13 @@ func (x *CredentialRequest) GetTriggeredBy() string {
 		return x.TriggeredBy
 	}
 	return ""
+}
+
+func (x *CredentialRequest) GetRefusedSha256() []byte {
+	if x != nil {
+		return x.RefusedSha256
+	}
+	return nil
 }
 
 type Credential struct {
@@ -522,7 +532,7 @@ var File_credentialprovider_v1alpha1_credentialprovider_proto protoreflect.FileD
 
 const file_credentialprovider_v1alpha1_credentialprovider_proto_rawDesc = "" +
 	"\n" +
-	"4credentialprovider/v1alpha1/credentialprovider.proto\x120credentialprovider.cluster.core.oam.dev.v1alpha1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xac\x01\n" +
+	"4credentialprovider/v1alpha1/credentialprovider.proto\x120credentialprovider.cluster.core.oam.dev.v1alpha1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd3\x01\n" +
 	"\x11CredentialRequest\x12\x18\n" +
 	"\acluster\x18\x01 \x01(\tR\acluster\x12\x1f\n" +
 	"\vconfig_json\x18\x02 \x01(\fR\n" +
@@ -530,7 +540,8 @@ const file_credentialprovider_v1alpha1_credentialprovider_proto_rawDesc = "" +
 	"\bendpoint\x18\x03 \x01(\tR\bendpoint\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x04 \x01(\tR\trequestId\x12!\n" +
-	"\ftriggered_by\x18\x05 \x01(\tR\vtriggeredBy\"\xdf\x01\n" +
+	"\ftriggered_by\x18\x05 \x01(\tR\vtriggeredBy\x12%\n" +
+	"\x0erefused_sha256\x18\x06 \x01(\fR\rrefusedSha256\"\xdf\x01\n" +
 	"\n" +
 	"Credential\x12\x16\n" +
 	"\x05token\x18\x01 \x01(\tH\x00R\x05token\x12t\n" +

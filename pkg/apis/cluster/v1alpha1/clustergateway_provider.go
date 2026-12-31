@@ -31,6 +31,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apiserver/pkg/endpoints/request"
 	"k8s.io/client-go/transport"
 
 	"github.com/oam-dev/cluster-gateway/pkg/util/singleton"
@@ -80,6 +81,9 @@ type ProviderResolver interface {
 	// CertificateRejected is called after the cluster's certificate failed verification against usedCA, the CA
 	// bundle of the failed request. It returns the *apierrors.StatusError to answer the request with.
 	CertificateRejected(ctx context.Context, req ProviderRequest, usedCA []byte) error
+	// CredentialRefused is called after the cluster answered 401 to the token, or the certificate, of the request.
+	// It returns the *apierrors.StatusError to answer the request with, or nil to answer with the cluster's 401.
+	CredentialRefused(ctx context.Context, req ProviderRequest, token string, cert []byte) error
 }
 
 var providerResolver atomic.Pointer[ProviderResolver]
@@ -214,15 +218,52 @@ func recordingTLS(tlsConfig *tls.Config, host string, failed *error) *tls.Config
 // the resolver gives for the CA bundle the request used. The cluster Secret is read again for the request's
 // settings; when that or the resolver is not available, err is answered as before.
 func certificateRejected(ctx context.Context, cluster *ClusterGateway, err error) error {
+	resolver, req, ok := resolverFor(ctx, cluster)
+	if !ok {
+		return err
+	}
+	return resolver.CertificateRejected(ctx, req, cluster.Spec.Access.Endpoint.Const.CABundle)
+}
+
+// resolverFor returns the resolver and the cluster's request to it, read again from the cluster Secret.
+func resolverFor(ctx context.Context, cluster *ClusterGateway) (ProviderResolver, ProviderRequest, bool) {
 	resolver, secrets := getProviderResolver(), singleton.GetSecretControl()
 	if resolver == nil || secrets == nil {
-		return err
+		return nil, ProviderRequest{}, false
 	}
-	secret, getErr := secrets.Get(ctx, cluster.Name)
-	if getErr != nil {
-		return err
+	secret, err := secrets.Get(ctx, cluster.Name)
+	if err != nil {
+		return nil, ProviderRequest{}, false
 	}
-	return resolver.CertificateRejected(ctx, providerRequest(secret), cluster.Spec.Access.Endpoint.Const.CABundle)
+	return resolver, providerRequest(secret), true
+}
+
+// replacingRefused returns rt with a 401 of the cluster turned into the status the resolver gives for the refused
+// credential, if it gives one. The cluster authenticates before it acts, so the request can be sent again.
+func replacingRefused(rt http.RoundTripper, cluster *ClusterGateway) http.RoundTripper {
+	return RoundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		resp, err := rt.RoundTrip(r)
+		if err != nil || resp.StatusCode != http.StatusUnauthorized {
+			return resp, err
+		}
+		resolver, req, ok := resolverFor(r.Context(), cluster)
+		if !ok {
+			return resp, nil
+		}
+		if u, ok := request.UserFrom(r.Context()); ok {
+			req.TriggeredBy = u.GetName()
+		}
+		cred := cluster.Spec.Access.Credential
+		var cert []byte
+		if cred.X509 != nil {
+			cert = cred.X509.Certificate
+		}
+		if err := resolver.CredentialRefused(r.Context(), req, cred.ServiceAccountToken, cert); err != nil {
+			_ = resp.Body.Close()
+			return nil, err
+		}
+		return resp, nil
+	})
 }
 
 // truncateName keeps at most the 63 characters a valid provider name can have.

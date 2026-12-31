@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -48,7 +49,6 @@ func newService(c serviceConfig) *service {
 		creds: cache.NewCredentials[Credential](c.Clock, cache.Classifier{
 			// Matches toStatus: every error not marked InvalidConfig or PermissionDenied is Unavailable.
 			IsUnavailable: func(err error) bool { return !IsInvalidConfig(err) && !IsPermissionDenied(err) },
-			IsDenied:      IsPermissionDenied,
 		}),
 		descs: cache.NewDescriptions[ClusterDescription](c.Clock),
 	}
@@ -69,12 +69,15 @@ func (s *service) GetCredential(ctx context.Context, r *v1alpha1.CredentialReque
 		Method: MethodGetCredential, Cluster: req.Cluster, ConfigJSON: req.ConfigJSON,
 		Endpoint: req.Endpoint, RequestID: req.RequestID, TriggeredBy: req.TriggeredBy,
 	}, c); err != nil {
-		if status.Code(err) == codes.PermissionDenied {
-			s.creds.Drop(key) // only a refusal drops; stale-serve needs the entry through an outage
+		if code := status.Code(err); code == codes.PermissionDenied || code == codes.InvalidArgument {
+			s.creds.Drop(key) // stale-serve needs the entry through an outage
 		}
 		return nil, err
 	}
-	cred, fromCache, err := s.creds.Get(ctx, key, func(mctx context.Context) (cred Credential, _ time.Time, err error) {
+	refused := func(c Credential) bool {
+		return len(r.GetRefusedSha256()) > 0 && bytes.Equal(r.GetRefusedSha256(), v1alpha1.CredentialSHA256(c.Token, c.ClientCertPEM))
+	}
+	cred, fromCache, err := s.creds.GetUnless(ctx, key, refused, func(mctx context.Context) (cred Credential, _ time.Time, err error) {
 		defer s.recoverPanic(c, &err)
 		cred, err = s.provider.GetCredential(mctx, req)
 		if err == nil {

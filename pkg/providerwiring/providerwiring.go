@@ -95,6 +95,13 @@ func (a resolver) CertificateRejected(ctx context.Context, req v1alpha1.Provider
 	return statusError(a.r.CertificateRejected(ctx, toRequest(req), usedCA))
 }
 
+func (a resolver) CredentialRefused(ctx context.Context, req v1alpha1.ProviderRequest, token string, cert []byte) error {
+	if err := a.r.CredentialRefused(ctx, toRequest(req), token, cert); err != nil {
+		return statusError(err)
+	}
+	return nil
+}
+
 // statusError returns a resolver error as the API status the proxy subresource answers with, retry hint included.
 func statusError(err error) error {
 	var e *credentialprovider.Error
