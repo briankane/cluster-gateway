@@ -9,9 +9,9 @@ import (
 	"k8s.io/utils/clock"
 )
 
+// Classifier tells an outage, which keeps the cached value, from an answer, which ends it.
 type Classifier struct {
 	IsUnavailable func(error) bool
-	IsDenied      func(error) bool
 }
 
 type credential[V any] struct {
@@ -94,16 +94,16 @@ func (c *Credentials[V]) GetUnless(ctx context.Context, key Key, refused func(V)
 }
 
 // failed serves the cached value while StaleGrace of its life is left if the cloud is
-// unavailable, and forgets the entry if the cloud refused.
+// unavailable, and forgets the entry on any other error.
 func (c *Credentials[V]) failed(key Key, err error) (minted[V], error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.classes.IsDenied(err) {
+	if !c.classes.IsUnavailable(err) {
 		delete(c.entries, key)
 		return minted[V]{}, err
 	}
 	e, ok := c.entries[key]
-	if ok && c.classes.IsUnavailable(err) && e.expiry.Sub(c.clk.Now()) >= StaleGrace {
+	if ok && e.expiry.Sub(c.clk.Now()) >= StaleGrace {
 		return minted[V]{v: e.v, fromCache: true}, nil
 	}
 	return minted[V]{}, err

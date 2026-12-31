@@ -17,7 +17,6 @@ var (
 	errDenied      = errors.New("access denied")
 	classifier     = Classifier{
 		IsUnavailable: func(err error) bool { return errors.Is(err, errUnavailable) },
-		IsDenied:      func(err error) bool { return errors.Is(err, errDenied) },
 	}
 	start = time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 )
@@ -191,7 +190,7 @@ var _ = Describe("Credentials", func() {
 		Expect(err).To(MatchError(errUnavailable))
 	})
 
-	It("drops the entry when the mint is denied", func() {
+	It("drops the entry when the mint fails and the cloud is available", func() {
 		_, _, err := get()
 		Expect(err).NotTo(HaveOccurred())
 		clk.SetTime(start.Add(8 * time.Minute))

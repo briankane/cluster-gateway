@@ -268,6 +268,35 @@ var _ = Describe("Service", func() {
 		Entry("a certificate", Credential{ClientCertPEM: []byte("one"), ClientKeyPEM: []byte("k")}, Credential{ClientCertPEM: []byte("two"), ClientKeyPEM: []byte("k")}),
 	)
 
+	DescribeTable("does not serve a credential the cluster refused after the config is found invalid",
+		func(set func(error)) {
+			_, err := svc.GetCredential(ctx, credReq())
+			Expect(err).NotTo(HaveOccurred())
+
+			set(InvalidConfig(errors.New("bad role")))
+			refused := credReq()
+			refused.RefusedSha256 = v1alpha1.CredentialSHA256(testToken, nil)
+			_, err = svc.GetCredential(ctx, refused)
+			expectCode(err, codes.InvalidArgument)
+
+			set(nil)
+			c, err := svc.GetCredential(ctx, credReq())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(c.GetToken()).To(Equal("another"))
+		},
+		Entry("by GetCredential", func(failure error) {
+			provider.getCredential = func(context.Context, CredentialRequest) (Credential, error) {
+				return Credential{Token: "another", Expiration: clk.Now().Add(time.Hour)}, failure
+			}
+		}),
+		Entry("by Authorize", func(failure error) {
+			provider.authorize = func(context.Context, AuthorizeRequest) error { return failure }
+			provider.getCredential = func(context.Context, CredentialRequest) (Credential, error) {
+				return Credential{Token: "another", Expiration: clk.Now().Add(time.Hour)}, nil
+			}
+		}),
+	)
+
 	It("passes the request fields to Authorize", func() {
 		_, err := svc.GetCredential(ctx, credReq())
 		Expect(err).NotTo(HaveOccurred())

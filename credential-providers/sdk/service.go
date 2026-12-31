@@ -49,7 +49,6 @@ func newService(c serviceConfig) *service {
 		creds: cache.NewCredentials[Credential](c.Clock, cache.Classifier{
 			// Matches toStatus: every error not marked InvalidConfig or PermissionDenied is Unavailable.
 			IsUnavailable: func(err error) bool { return !IsInvalidConfig(err) && !IsPermissionDenied(err) },
-			IsDenied:      IsPermissionDenied,
 		}),
 		descs: cache.NewDescriptions[ClusterDescription](c.Clock),
 	}
@@ -70,8 +69,8 @@ func (s *service) GetCredential(ctx context.Context, r *v1alpha1.CredentialReque
 		Method: MethodGetCredential, Cluster: req.Cluster, ConfigJSON: req.ConfigJSON,
 		Endpoint: req.Endpoint, RequestID: req.RequestID, TriggeredBy: req.TriggeredBy,
 	}, c); err != nil {
-		if status.Code(err) == codes.PermissionDenied {
-			s.creds.Drop(key) // only a refusal drops; stale-serve needs the entry through an outage
+		if code := status.Code(err); code == codes.PermissionDenied || code == codes.InvalidArgument {
+			s.creds.Drop(key) // stale-serve needs the entry through an outage
 		}
 		return nil, err
 	}

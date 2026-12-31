@@ -53,7 +53,7 @@ Mark errors so the SDK returns the right gRPC code:
 
 | Marker | gRPC code | Meaning |
 | --- | --- | --- |
-| `sdk.InvalidConfig(err)` | `InvalidArgument` | The provider-config is wrong. The caller should not retry. |
+| `sdk.InvalidConfig(err)` | `InvalidArgument` | The provider-config is wrong. The caller should not retry. The cached credential for that cluster and config is dropped. |
 | `sdk.PermissionDenied(err)` | `PermissionDenied` | The cloud refused. The cached credential for that cluster and config is dropped. |
 | `sdk.Unavailable(err)` | `Unavailable` | A temporary failure. The caller may retry. |
 
@@ -101,7 +101,7 @@ func main() {
 - **Keep secrets out of error text.** The text of an error you return goes to the caller as the gRPC status message. It must never contain a credential or a secret.
 - **Log through `slog.Default()`** or the standard `log` package. The conformance suite's log check only sees those.
 - **`HealthChecker.Check` must return within the health check interval and honour its context.** Its context ends at that deadline or when `Run` stops. Every pod runs it, not only the leader. A `Check` that has not returned by the deadline counts as failed: health is `NOT_SERVING`, the SDK logs `health check timed out`, and a later `Check` can recover. Its late result is ignored, but a `Check` that ignores its context keeps running, even after `Run` returns.
-- **`Authorizer.Authorize` runs on every call**, including calls answered from the cache. An error it returns that is not marked `Unavailable` or `InvalidConfig` is a refusal: the caller gets `PermissionDenied`. A refusal on a `GetCredential` call also drops the cached credential; an `Unavailable` or `InvalidConfig` error keeps it.
+- **`Authorizer.Authorize` runs on every call**, including calls answered from the cache. An error it returns that is not marked `Unavailable` or `InvalidConfig` is a refusal: the caller gets `PermissionDenied`. A refusal or an `InvalidConfig` error on a `GetCredential` call also drops the cached credential; an `Unavailable` error keeps it.
 - **An unmarked error from `GetCredential` is treated as temporary.** The caller gets `Unavailable`. If a cached credential for the same cluster and config exists, it is served instead until 30 seconds before it expires.
 - **A credential the cluster refused is not served from the SDK's cache.** After a 401, cluster-gateway asks again and names the credential by its hash. `GetCredential` is then called although the cached credential is not yet due. A provider with a cache of its own can still give the old one: keep nothing there that a cluster may refuse.
 - **Credentials must expire, and live longer than 60 seconds,** for the conformance suite. The suite checks stale serving, which needs more than twice the SDK's 30-second stale margin.
