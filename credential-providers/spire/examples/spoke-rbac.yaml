@@ -1,0 +1,24 @@
+# In cluster prod-eu: the users the hub may act as, and no others. The hub's own user has no other
+# permission until you grant it one.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubevela-hub-hub1-impersonate
+rules:
+  - apiGroups: [""]
+    resources: ["users"]
+    verbs: ["impersonate"]
+    resourceNames: ["team-a"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubevela-hub-hub1-impersonate
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubevela-hub-hub1-impersonate
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: kubevela:hub:hub1:bridge

@@ -1,0 +1,22 @@
+# For cluster prod-eu of hub hub1: the file its API servers' --authentication-config names
+# (Kubernetes 1.34 or later; v1beta1 from 1.30). It can't be combined with the --oidc-* flags.
+apiVersion: apiserver.config.k8s.io/v1
+kind: AuthenticationConfiguration
+jwt:
+  - issuer:
+      # SPIRE's jwt_issuer, reachable from the API servers. Add certificateAuthority (PEM) for a
+      # private CA, and use one that outlives SPIRE's own rotation.
+      url: https://oidc.hub1.example.com
+      # This cluster alone: a token for another cluster is refused here.
+      audiences: ["kubevela:hub1:prod-eu"]
+    claimValidationRules:
+      - expression: "claims.sub == 'spiffe://hub1.example.com/kubevela/cluster-gateway'"
+        message: only the hub's credential provider
+      - expression: "claims.exp - claims.iat <= 900"
+        message: token lifetime above 900s
+    claimMappings:
+      # Constants, so that no claim decides who the hub is in this cluster.
+      username:
+        expression: "'kubevela:hub:hub1:bridge'"
+      groups:
+        expression: "[]"
